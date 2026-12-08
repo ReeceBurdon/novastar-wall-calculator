@@ -9,7 +9,7 @@
 | PWA folder | Wrap in a proper `<head>` with manifest + service worker; swap the CDN muxer for local `mp4-muxer.js` |
 | Mac DMG (arm64) | Wrap like the PWA but with local fonts (Fontsource woff2) and a CSP; Electron shell below |
 
-Current version: **1.3.0** (2 Oct 2026).
+Current version: **1.4.0** (8 Dec 2026).
 
 ## Mac build pipeline (runs on Linux, no Mac needed)
 
@@ -47,6 +47,8 @@ From 1.1.0 the Mac app updates itself. `tools/build_mac.py` writes `docs/app/` (
 The output is a second window running the same page with `#output`. It never writes storage. It polls `nsWallCalc.rev` every 250 ms and redraws the chosen canvas or test card from the saved project, so any edit in the main window shows up on the output. In the Mac app the window is borderless and fills the chosen display (simple fullscreen on macOS, always on top when it's on a different display from the editor). Esc on it, or *View › Stop live output* (⇧⌘O), closes it. In a browser it opens as a pop-out window placed on the chosen display (via the Window Management API where allowed) and fills it on first click.
 
 ## Changelog
+
+- **1.4.0**, 8 Dec 2026: NovaStar MX2000 Pro. Choose the cards in its two input slots (4× HDMI 2.0, 2× DP 1.4) and two output slots (4× 10G fibre, 1× 40G fibre, MVR) under *Cards & fibre* on the processor. Each fibre OPT feeds a converter box (CVT10 / CVT10 Pro = 10 × 1G ports, CVT8-5G = 8 × 5G ports on the 40G card), and data lines run from the converters' Ethernet ports, labelled e.g. `CVT1-3`. Converters can be renamed and given an OPT2 backup fibre from any free OPT. 5G converters set port loading to 2,592,000 px (8-bit 60Hz). New *Fibre & converters* diagram and table on the Data tab and in the printout; port map, data tables and alerts (add CVTs, mixed 1G/5G cards) understand the fibre path. Processor data is stored on the project's `procs` entries (`cards`, `fibre`), so older projects load unchanged.
 
 - **1.3.0**, 5 Oct 2026: Live output. A bar under the screens sends any canvas or test card to another display in its own window while you keep editing; changes appear on the output immediately. It supports X/Y offset and switching the source while live. The tab buttons are renamed "Fullscreen here". Needs the 1.3.0 Mac app (new DMG) for display selection; older app shells show a prompt to update.
 
