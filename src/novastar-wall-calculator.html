@@ -1,6 +1,6 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="app-version" content="1.4.1">
+<meta name="app-version" content="1.4.2">
 <title>NovaStar Wall Calculator</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -255,7 +255,7 @@ body.standalone .standalone-only{display:inline-flex!important}
 
 <div class="topbar">
   <h1>NovaStar Wall Calculator</h1>
-  <span class="sub">Data &amp; power routing · line loading · test cards · v1.4.1</span>
+  <span class="sub">Data &amp; power routing · line loading · test cards · v1.4.2</span>
   <span class="spacer"></span>
   <label class="proj-pick" aria-label="Project"><select id="projSel"></select></label>
   <button class="btn primary" id="btnNewProj" type="button">New project</button>
@@ -606,7 +606,9 @@ const PROCS=[
    Figures from NovaStar's MX2000 Pro, CVT10 Pro and CVT8-5G specification sheets. */
 const MX_IN={none:{name:'Empty',n:0,conn:''},hdmi4:{name:'4× HDMI 2.0',n:4,conn:'HDMI 2.0'},dp2:{name:'2× DP 1.4',n:2,conn:'DP 1.4'}};
 const MX_OUT={none:{name:'Empty',opts:0,rate:''},f10g4:{name:'4× 10G fibre',opts:4,rate:'10G'},f40g1:{name:'1× 40G fibre (5G)',opts:1,rate:'40G'},mvr:{name:'MVR (monitoring)',opts:0,rate:''}};
-const CONV={cvt10:{name:'CVT10',ports:10,rate:'10G',bk:true},cvt10pro:{name:'CVT10 Pro',ports:10,rate:'10G',bk:true},cvt85g:{name:'CVT8-5G',ports:8,rate:'40G',bk:false}};
+const CONV={cvt10:{name:'CVT10',ports:10,rate:'10G',bk:true},cvt10pro:{name:'CVT10 Pro',ports:10,rate:'10G',bk:true},cvt85g:{name:'CVT8-5G',ports:8,rate:'40G',bk:false},
+  cvt4k:{name:'CVT4K-S',ports:8,rate:'10G',bk:true,dual:true}};
+/* CVT4K-S: one box, 16 Ethernet ports; fibre OPT1 feeds ports 1-8, OPT2 feeds 9-16; OPT3/OPT4 are their backups. An MX OPT set to CVT4K-S is OPT1 of a box unless 'pair' names the OPT that feeds that box's OPT1. */
 const MX_SLOTS=['in1','in2','out1','out2'];
 const PX5G={8:2592000,10:2073000,12:1728000};
 function ensureMx(p){if(p.model!=='mx2000pro')return p;
@@ -614,7 +616,10 @@ function ensureMx(p){if(p.model!=='mx2000pro')return p;
   MX_SLOTS.forEach(k=>{const T=k.startsWith('in')?MX_IN:MX_OUT;if(!T[p.cards[k]])p.cards[k]='none'});
   if(!p.fibre||typeof p.fibre!=='object')p.fibre={'1.1':{conv:'cvt10',name:'',bk:''}};
   Object.keys(p.fibre).forEach(k=>{const f=p.fibre[k],[sl,o]=k.split('.').map(Number),card=MX_OUT[p.cards['out'+sl]]||MX_OUT.none,c=CONV[f&&f.conv];
-    if(!f||!c||o>card.opts||c.rate!==card.rate)delete p.fibre[k];else{f.name=f.name||'';f.bk=f.bk||''}});
+    if(!f||!c||o>card.opts||c.rate!==card.rate)delete p.fibre[k];else{f.name=f.name||'';f.bk=f.bk||'';if(!c.dual)f.pair=''}});
+  // a CVT4K-S second fibre must point at a CVT4K-S first fibre on this processor that no other OPT already pairs with
+  const taken=new Set;Object.keys(p.fibre).forEach(k=>{const f=p.fibre[k];if(!f.pair)return;const t=p.fibre[f.pair];
+    if(!t||t.conv!=='cvt4k'||t.pair||f.pair===k||taken.has(f.pair))f.pair='';else taken.add(f.pair)});
   return p}
 /* every OPT on a processor, in port order: OUT1 OPT1..n, then OUT2 */
 function mxOpts(p){const out=[];if(p.model!=='mx2000pro'||!p.cards)return out;
@@ -622,15 +627,18 @@ function mxOpts(p){const out=[];if(p.model!=='mx2000pro'||!p.cards)return out;
 /* converters across the project with default codes CVT1, CVT2… (main processors first) */
 function cvtList(P){const list=[],procs=[...(P.procs||[])].sort((a,b)=>(a.role==='backup')-(b.role==='backup'));
   procs.forEach(p=>mxOpts(p).forEach(o=>{const f=(p.fibre||{})[o.key];if(f&&CONV[f.conv])list.push({p,key:o.key,o,f,c:CONV[f.conv]})}));
-  list.forEach((x,i)=>x.code=x.f.name||('CVT'+(i+1)));return list}
+  list.forEach(x=>x.mate=x.c.dual&&x.f.pair?list.find(y=>y!==x&&y.p.id===x.p.id&&y.key===x.f.pair&&y.c.dual&&!y.f.pair):null);
+  let n=0;list.forEach(x=>{x.off=0;x.half=1;x.box=x;if(!x.mate)x.code=x.f.name||('CVT'+(++n))});
+  list.forEach(x=>{if(!x.mate)return;x.box=x.mate;x.code=x.mate.code;x.off=x.c.ports;x.half=2});
+  list.forEach(x=>{x.bkPort=x.c.dual?(x.half===2?'OPT4':'OPT3'):'OPT2';x.inPort=x.c.dual?(x.half===2?'OPT2':'OPT1'):'OPT1'});return list}
 /* OPTs used as the backup fibre feed into another converter's OPT2: 'procId:key' -> converter */
 function bkFeeds(P){const m={};cvtList(P).forEach(x=>{if(!x.f.bk||!x.c.bk)return;const [pid,key]=x.f.bk.split(':'),t=(P.procs||[]).find(q=>q.id===pid);
   if(!t||(pid===x.p.id&&key===x.key)||m[x.f.bk])return;const o=mxOpts(t).find(q=>q.key===key);if(!o||o.card.rate!=='10G'||((t.fibre||{})[key]&&CONV[t.fibre[key].conv]))return;m[x.f.bk]={...x,t,to:o}});return m}
 function mxSpec(P,p,m){ensureMx(p);const cl=cvtList(P).filter(x=>x.p.id===p.id),map=[];
-  cl.forEach(x=>{for(let n=1;n<=x.c.ports;n++)map.push({cvt:x,n,name:x.code+'-'+n})});
+  cl.forEach(x=>{for(let n=1;n<=x.c.ports;n++)map.push({cvt:x,n:n+x.off,name:x.code+'-'+(n+x.off)})});
   const rates=new Set(mxOpts(p).map(o=>o.card.rate)),g5=cl.length>0&&cl.every(x=>x.c.rate==='40G');
   const ins=['in1','in2'].map(k=>MX_IN[p.cards[k]]).filter(c=>c&&c.n),outs=['out1','out2'].map(k=>MX_OUT[p.cards[k]]).filter(c=>c&&c.name!=='Empty');
-  const counts={};cl.forEach(x=>counts[x.c.name]=(counts[x.c.name]||0)+1);
+  const counts={};cl.filter(x=>x.half===1).forEach(x=>counts[x.c.name]=(counts[x.c.name]||0)+1);
   const detail=[outs.map(c=>c.name).join(' + ')||'no output card',Object.keys(counts).map(k=>counts[k]+'× '+k).join(', ')||'no converters'].join(' · ');
   const inputs=ins.length?ins.map(c=>c.name).join(' + '):'no input card';
   return{ports:map.length,cap:m.cap,modelName:m.name,portMap:map,g5,mixed:rates.has('10G')&&rates.has('40G'),cvts:cl,detail,inputs}}
@@ -708,7 +716,7 @@ function procSpec(P,p){const m=PROCS.find(x=>x.id===p.model)||PROCS.at(-1);
   return m.id==='custom'?{ports:Math.max(1,parseInt(P.procPorts)||4),cap:parseFloat(P.procCap)||2600000,modelName:'Custom'}:{ports:m.ports,cap:m.cap,modelName:m.name}}
 const portName=(p,q)=>p&&p.portMap&&p.portMap[q-1]?p.portMap[q-1].name:'P'+q;
 /* where a port physically is: for MX2000 Pro lines, OPT -> converter -> Ethernet port */
-const portPath=(p,q)=>{const m=p&&p.portMap&&p.portMap[q-1];return m?`${m.cvt.o.label} → ${m.cvt.code} (${m.cvt.c.name}) port ${m.n}`:''};
+const portPath=(p,q)=>{const m=p&&p.portMap&&p.portMap[q-1];return m?`${m.cvt.o.label} → ${m.cvt.code}${m.cvt.c.dual?' '+m.cvt.inPort:''} (${m.cvt.c.name}) port ${m.n}`:''};
 function normLines(arr){return(arr||[]).map(l=>Array.isArray(l)?{cells:l,proc:null,port:null}:{cells:l.cells||[],proc:l.proc||null,port:l.port||null})}
 
 /* ---------- calculation for one screen (pure apart from tidying its custom paths) ---------- */
@@ -848,21 +856,23 @@ function mxCfgHTML(p){ensureMx(p);const sp=procSpec(project,p),cl=cvtList(projec
   const usedBk=new Set(cl.filter(x=>x.f.bk).map(x=>x.f.bk));
   const slot=(k,T,lab)=>`<label>${lab}<select data-f="card" data-slot="${k}" aria-label="${code} ${lab} card">${Object.keys(T).map(id=>`<option value="${id}" ${p.cards[k]===id?'selected':''}>${T[id].name}</option>`).join('')}</select></label>`;
   const rows=mxOpts(p).map(o=>{const f=p.fibre[o.key],x=cl.find(c=>c.p.id===p.id&&c.key===o.key),fed=feeds[p.id+':'+o.key];
-    if(fed)return `<div class="opt-row"><span class="opt-k">${o.label}</span><span class="opt-note">Backup fibre into ${esc(fed.code)} OPT2 (fed by ${esc(procCode(project,fed.p))} ${fed.o.label})<button class="btn sm" type="button" data-mx="unbk" data-ref="${esc(fed.p.id+':'+fed.key)}">Unlink</button></span></div>`;
+    if(fed)return `<div class="opt-row"><span class="opt-k">${o.label}</span><span class="opt-note">Backup fibre into ${esc(fed.code)} ${fed.bkPort} (fed by ${esc(procCode(project,fed.p))} ${fed.o.label})<button class="btn sm" type="button" data-mx="unbk" data-ref="${esc(fed.p.id+':'+fed.key)}">Unlink</button></span></div>`;
     const convs=Object.keys(CONV).filter(id=>CONV[id].rate===o.card.rate);
     let h=`<div class="opt-row"><span class="opt-k">${o.label}</span><select data-f="conv" data-key="${o.key}" aria-label="${code} ${o.label} converter"><option value="">Not used</option>${convs.map(id=>`<option value="${id}" ${f&&f.conv===id?'selected':''}>${CONV[id].name}</option>`).join('')}</select>`;
-    if(f&&x){h+=`<input type="text" data-f="cname" data-key="${o.key}" value="${esc(f.name)}" placeholder="${esc(defCode[p.id+':'+o.key]||'CVT')}" maxlength="10" aria-label="Converter name">`;
+    if(f&&x){h+=x.half===2?'<span></span>':`<input type="text" data-f="cname" data-key="${o.key}" value="${esc(f.name)}" placeholder="${esc(defCode[p.id+':'+o.key]||'CVT')}" maxlength="10" aria-label="Converter name">`;
+      if(x.c.dual){const firsts=cl.filter(y=>y.p.id===p.id&&y.c.dual&&y.half===1&&y.key!==o.key&&!cl.some(z=>z!==x&&z.f.pair===y.key));
+        h+=`<select class="opt-wide" data-f="pair" data-key="${o.key}" aria-label="Which CVT4K-S box"><option value="">New box · ports 1–8</option>${firsts.map(y=>`<option value="${y.key}" ${f.pair===y.key?'selected':''}>With ${esc(y.code)} · ports 9–16</option>`).join('')}</select>`}
       if(x.c.bk){const cand=[];project.procs.forEach(t=>{if(t.model!=='mx2000pro')return;ensureMx(t);mxOpts(t).forEach(to=>{const ref=t.id+':'+to.key;
           if(to.card.rate!=='10G'||(t.id===p.id&&to.key===o.key)||(t.fibre[to.key]&&CONV[t.fibre[to.key].conv]))return;if(usedBk.has(ref)&&f.bk!==ref)return;
-          cand.push(`<option value="${ref}" ${f.bk===ref?'selected':''}>OPT2 ← ${esc(procCode(project,t))} ${to.label}${t.role==='backup'?' (backup)':''}</option>`)})});
-        h+=`<select class="opt-wide" data-f="bk" data-key="${o.key}" aria-label="Backup fibre into ${esc(x.code)} OPT2"><option value="">OPT2 backup fibre: none</option>${cand.join('')}</select>`}}
+          cand.push(`<option value="${ref}" ${f.bk===ref?'selected':''}>${x.bkPort} ← ${esc(procCode(project,t))} ${to.label}${t.role==='backup'?' (backup)':''}</option>`)})});
+        h+=`<select class="opt-wide" data-f="bk" data-key="${o.key}" aria-label="Backup fibre into ${esc(x.code)} ${x.bkPort}"><option value="">${x.bkPort} backup fibre: none</option>${cand.join('')}</select>`}}
     else h+='<span></span>';
     return h+'</div>'});
   return `<details class="mx-cfg" data-id="${p.id}" ${MXOPEN.has(p.id)?'open':''}><summary>Cards &amp; fibre<span>${esc(sp.detail)} · ${sp.ports} ports</span></summary><div class="mx-body">
     <div class="mx-slots">${slot('in1',MX_IN,'IN 1')}${slot('in2',MX_IN,'IN 2')}${slot('out1',MX_OUT,'OUT 1')}${slot('out2',MX_OUT,'OUT 2')}</div>
     ${rows.length?`<div class="mx-sub">Fibre outputs → converter boxes</div>${rows.join('')}<div class="row-btns"><button class="btn sm" type="button" data-mx="fill">Converter on every free OPT</button></div>`:'<p class="hint">Fit a fibre output card to feed CVT boxes.</p>'}
     ${sp.mixed?'<p class="hint warn">1G (10G fibre) and 5G (40G fibre) cards can\'t run on one MX2000 Pro at the same time.</p>':''}
-    <p class="hint">Inputs: ${esc(sp.inputs)}. Each 10G OPT carries 10 × 1G ports to a CVT10; the 40G card feeds a CVT8-5G with 8 × 5G ports. Data lines use the converters' Ethernet ports in the order listed.</p>
+    <p class="hint">Inputs: ${esc(sp.inputs)}. Each 10G OPT carries 10 × 1G ports to a CVT10, or 8 to a CVT4K-S (two OPTs fill one 16-port CVT4K-S); the 40G card feeds a CVT8-5G with 8 × 5G ports. Data lines use the converters' Ethernet ports in the order listed.</p>
   </div></details>`}
 function fillOpts(p,limit){ensureMx(p);const feeds=bkFeeds(project);let n=0;
   mxOpts(p).forEach(o=>{if(limit!=null&&n>=limit)return;if(p.fibre[o.key]||feeds[p.id+':'+o.key])return;const c=defConv(o.card.rate);
@@ -879,6 +889,7 @@ $('procList').addEventListener('input',e=>{const row=e.target.closest('[data-id]
     project.procs.forEach(q=>Object.values(q.fibre||{}).forEach(x=>{if(x.bk===p.id+':'+key)x.bk=''}));ensureMx(p);renderProcList();kick();return}
   if(f==='cname'){if(p.fibre[key])p.fibre[key].name=e.target.value.trim();kick();return}
   if(f==='bk'){if(p.fibre[key])p.fibre[key].bk=e.target.value;renderProcList();kick();return}
+  if(f==='pair'){if(p.fibre[key]){p.fibre[key].pair=e.target.value;if(e.target.value)p.fibre[key].name=''}ensureMx(p);renderProcList();kick();return}
   p[f]=e.target.value.trim();if(f==='model')ensureMx(p);if(f==='role'||f==='model')renderProcList();kick()});
 $('procList').addEventListener('change',e=>{if(e.target.dataset.f==='cname')renderProcList()});
 $('procList').addEventListener('toggle',e=>{const d=e.target;if(!d.classList||!d.classList.contains('mx-cfg'))return;if(d.open)MXOPEN.add(d.dataset.id);else MXOPEN.delete(d.dataset.id)},true);
@@ -1055,14 +1066,14 @@ function fibreRows(G,procList){const feeds=bkFeeds(project),out=[];
       const x=(p.cvts||[]).find(c=>c.key===o.key),on=g.ports.filter(q=>idx.includes(q.port)),bk=x&&x.f.bk&&feeds[x.f.bk]&&feeds[x.f.bk].key===x.key&&feeds[x.f.bk].p.id===p.id?feeds[x.f.bk]:null;
       out.push({p,o,x,fed,idx,on,bk,load:x?on.reduce((a,q)=>a+q.pct,0)/x.c.ports:0})})});return out}
 function fibreTableHTML(G,procList,sid){const rows=fibreRows(G,procList);if(!rows.length)return '';
-  return `<thead><tr><th>Processor</th><th>Fibre port</th><th>Converter</th><th>Ethernet ports</th><th>Lines</th><th>Fibre load</th><th>OPT2 backup fibre</th></tr></thead><tbody>`+
+  return `<thead><tr><th>Processor</th><th>Fibre port</th><th>Converter</th><th>Ethernet ports</th><th>Lines</th><th>Fibre load</th><th>Backup fibre</th></tr></thead><tbody>`+
     rows.map(r=>{const dim=sid&&r.on.length&&!r.on.some(q=>q.sid===sid)?'style="opacity:.6"':'';
-      if(r.fed)return `<tr><td><b>${esc(r.p.code)}</b></td><td>${r.o.label} <span style="color:var(--muted)">${r.o.card.rate}</span></td><td colspan="5"><span class="pill bk">BK</span> Backup fibre into ${esc(r.fed.code)} OPT2 (main feed ${esc(procCode(project,r.fed.p))} ${r.fed.o.label})</td></tr>`;
+      if(r.fed)return `<tr><td><b>${esc(r.p.code)}</b></td><td>${r.o.label} <span style="color:var(--muted)">${r.o.card.rate}</span></td><td colspan="5"><span class="pill bk">BK</span> Backup fibre into ${esc(r.fed.code)} ${r.fed.bkPort} (main feed ${esc(procCode(project,r.fed.p))} ${r.fed.o.label})</td></tr>`;
       if(!r.x)return `<tr style="opacity:.6"><td><b>${esc(r.p.code)}</b></td><td>${r.o.label} <span style="color:var(--muted)">${r.o.card.rate}</span></td><td colspan="5" style="color:var(--muted)">Not used</td></tr>`;
-      const by={};r.on.forEach(q=>{const k=q.screen+(q.backup?' (backup)':'');(by[k]=by[k]||[]).push(r.idx.indexOf(q.port)+1)});
+      const by={};r.on.forEach(q=>{const k=q.screen+(q.backup?' (backup)':'');(by[k]=by[k]||[]).push(r.idx.indexOf(q.port)+1+r.x.off)});
       const rng=a=>{a.sort((x,y)=>x-y);const o=[];a.forEach(n=>{const l=o.at(-1);if(l&&n===l[1]+1)l[1]=n;else o.push([n,n])});return o.map(([x,y])=>x===y?x:x+'–'+y).join(', ')};
       const lines=Object.keys(by).map(k=>`${esc(k)} <span style="color:var(--muted)">port${by[k].length>1?'s':''} ${rng(by[k])}</span>`).join('<br>');
-      return `<tr ${dim}><td><b>${esc(r.p.code)}</b></td><td>${r.o.label} <span style="color:var(--muted)">${r.o.card.rate}</span></td><td><b>${esc(r.x.code)}</b> <span style="color:var(--muted)">${r.x.c.name}</span></td><td class="num">${r.on.length} / ${r.x.c.ports}</td><td>${lines||'<span style="color:var(--muted)">—</span>'}</td><td>${meter(r.load)}</td><td>${r.bk?`${esc(procCode(project,r.bk.t))} ${r.bk.to.label}`:'<span style="color:var(--muted)">—</span>'}</td></tr>`}).join('')+'</tbody>'}
+      return `<tr ${dim}><td><b>${esc(r.p.code)}</b></td><td>${r.o.label} <span style="color:var(--muted)">${r.o.card.rate}</span></td><td><b>${esc(r.x.code)}</b> <span style="color:var(--muted)">${r.x.c.name}${r.x.c.dual?` ${r.x.inPort} · ports ${r.x.off+1}–${r.x.off+r.x.c.ports}`:''}</span></td><td class="num">${r.on.length} / ${r.x.c.ports}</td><td>${lines||'<span style="color:var(--muted)">—</span>'}</td><td>${meter(r.load)}</td><td>${r.bk?`${esc(procCode(project,r.bk.t))} ${r.bk.to.label} → ${r.x.bkPort}`:'<span style="color:var(--muted)">—</span>'}</td></tr>`}).join('')+'</tbody>'}
 function fibreSVG(G,procList){const mx=procList.filter(p=>p.model==='mx2000pro');if(!mx.length)return '';
   const rows=fibreRows(G,procList),cvts=rows.filter(r=>r.x),optY={},cvtY={},PW=170,CX=330,CW=110,cell=60,ch=46,gap=10;
   let y=10,s='';
@@ -1073,11 +1084,11 @@ function fibreSVG(G,procList){const mx=procList.filter(p=>p.model==='mx2000pro')
     y+=h+gap});
   let y2=10;
   cvts.forEach(r=>{cvtY[r.p.id+':'+r.o.key]=y2;const n=r.x.c.ports;
-    s+=`<rect x="${CX}" y="${y2}" width="${CW}" height="${ch}" rx="5" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.2"/><text x="${CX+CW/2}" y="${y2+18}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">${esc(r.x.code)}</text><text x="${CX+CW/2}" y="${y2+32}" text-anchor="middle" font-size="9" fill="var(--muted)">${r.x.c.name}</text>`;
-    s+=`<text x="${CX+4}" y="${y2+12}" font-size="8" fill="var(--muted)">OPT1</text>${r.x.c.bk?`<text x="${CX+4}" y="${y2+ch-5}" font-size="8" fill="var(--muted)">OPT2</text>`:''}`;
+    s+=`<rect x="${CX}" y="${y2}" width="${CW}" height="${ch}" rx="5" fill="var(--surface)" stroke="var(--ink)" stroke-width="1.2"/><text x="${CX+CW/2}" y="${y2+18}" text-anchor="middle" font-size="12" font-weight="700" fill="var(--ink)">${esc(r.x.code)}</text><text x="${CX+CW/2}" y="${y2+32}" text-anchor="middle" font-size="9" fill="var(--muted)">${r.x.c.name}${r.x.c.dual?' · '+(r.x.off+1)+'–'+(r.x.off+r.x.c.ports):''}</text>`;
+    s+=`<text x="${CX+4}" y="${y2+12}" font-size="8" fill="var(--muted)">${r.x.inPort}</text>${r.x.c.bk?`<text x="${CX+4}" y="${y2+ch-5}" font-size="8" fill="var(--muted)">${r.x.bkPort}</text>`:''}`;
     for(let k=1;k<=n;k++){const q=r.on.find(z=>z.port===r.idx[k-1]),x=CX+CW+8+(k-1)*cell;
       s+=`<rect x="${x}" y="${y2}" width="${cell-4}" height="${ch}" rx="3" fill="${q?(q.backup?'hsla(30,85%,55%,.22)':'hsla(210,75%,55%,.2)'):'var(--surface-2)'}" stroke="${q?(q.backup?'var(--power)':'var(--accent)'):'var(--line)'}" ${q?'':'stroke-dasharray="3 2"'}/>
-        <text x="${x+4}" y="${y2+11}" font-size="9" font-family="var(--f-mono)" fill="var(--muted)">${k}</text>`;
+        <text x="${x+4}" y="${y2+11}" font-size="9" font-family="var(--f-mono)" fill="var(--muted)">${k+r.x.off}</text>`;
       if(q){const sc=q.screen.length>9?q.screen.slice(0,8)+'…':q.screen;s+=`<text x="${x+(cell-4)/2}" y="${y2+26}" text-anchor="middle" font-size="9" font-weight="600" fill="var(--ink)">${q.panels} pnl</text><text x="${x+(cell-4)/2}" y="${y2+39}" text-anchor="middle" font-size="8" fill="var(--muted)">${esc(sc)}</text>`}}
     y2+=ch+gap});
   cvts.forEach(r=>{const a=optY[r.p.id+':'+r.o.key],b=cvtY[r.p.id+':'+r.o.key];if(a==null)return;
@@ -1085,7 +1096,7 @@ function fibreSVG(G,procList){const mx=procList.filter(p=>p.model==='mx2000pro')
     if(r.bk){const c=optY[r.bk.t.id+':'+r.bk.to.key];if(c!=null)s+=`<path d="M${PW+14},${c} C${PW+80},${c} ${CX-70},${b+ch-9} ${CX},${b+ch-9}" fill="none" stroke="var(--power)" stroke-width="2" stroke-dasharray="6 4"/>`}});
   const W=CX+CW+8+10*cell+10,H=Math.max(y,y2)+4;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Fibre plan: processors, fibre ports and converter boxes" style="min-width:${Math.min(W,700)}px">${s}</svg>
-    <div class="hint" style="margin:4px 0 0">Solid blue: main fibre into converter OPT1. Dashed orange: backup fibre into OPT2. Each box on the right is one Ethernet port on the converter.</div>`}
+    <div class="hint" style="margin:4px 0 0">Solid blue: main fibre into the converter. Dashed orange: backup fibre (OPT2 on a CVT10, OPT3/OPT4 on a CVT4K-S). A CVT4K-S shows as two rows, one per fibre (ports 1–8 and 9–16). Each box on the right is one Ethernet port on the converter.</div>`}
 function powerTableHTML(r,edit,print){
   return `<thead><tr><th>Circuit</th><th>Phase</th><th>Panels</th><th>Run</th><th>Max W</th><th>Max A</th><th>Typ A</th><th>Breaker load (${r.basis==='max'?'max':'typ'})</th></tr></thead><tbody>`+
     r.powerLines.map((l,i)=>`<tr class="${edit?'pick':''} ${edit&&i===ACTIVE.p&&!print?'active-line':''}" data-line="${i}"><td><span class="swatch" style="background:hsl(${l.color},75%,48%)"></span><b>${l.label}</b></td><td><span class="pill">${l.phase}</span></td>
