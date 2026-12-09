@@ -9,7 +9,7 @@
 | PWA folder | Wrap in a proper `<head>` with manifest + service worker; swap the CDN muxer for local `mp4-muxer.js` |
 | Mac DMG (arm64) | Wrap like the PWA but with local fonts (Fontsource woff2) and a CSP; Electron shell below |
 
-Current version: **1.4.1** (9 Dec 2026).
+Current version: **1.4.2** (9 Dec 2026).
 
 ## Mac build pipeline (runs on Linux, no Mac needed)
 
@@ -47,6 +47,8 @@ From 1.1.0 the Mac app updates itself. `tools/build_mac.py` writes `docs/app/` (
 The output is a second window running the same page with `#output`. It never writes storage. It polls `nsWallCalc.rev` every 250 ms and redraws the chosen canvas or test card from the saved project, so any edit in the main window shows up on the output. In the Mac app the window is borderless and fills the chosen display (simple fullscreen on macOS, always on top when it's on a different display from the editor). Esc on it, or *View › Stop live output* (⇧⌘O), closes it. In a browser it opens as a pop-out window placed on the chosen display (via the Window Management API where allowed) and fills it on first click.
 
 ## Changelog
+
+- **1.4.2**, 9 Dec 2026: NovaStar CVT4K-S converter for MX2000 Pro 10G fibre ports. One box has 16 Ethernet ports: an OPT set to CVT4K-S starts a new box (ports 1–8, box OPT1), and a second OPT can join it as box OPT2 (ports 9–16). Backup fibres go to OPT3/OPT4. Labels, port paths, fibre table and diagram show the box's port numbers 1–16. Stored as `pair` on the second OPT's `fibre` entry.
 
 - **1.4.1**, 9 Dec 2026: print/PDF fixes. The live output bar no longer prints. Tables and plans no longer sit in scroll boxes on paper (scroll boxes don't split across pages, so long tables were cut off and wide ones showed scroll bars): wide wiring plans and the fibre diagram shrink to the page width, and table cells wrap. The canvas page now shows screens that spill past the canvas, with the canvas outlined, and flags them in its table.
 
